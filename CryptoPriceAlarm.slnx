@@ -1,0 +1,5 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/CryptoPriceAlarm.Api/CryptoPriceAlarm.Api.csproj" />
+  </Folder>
+</Solution>

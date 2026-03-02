@@ -1,0 +1,14 @@
+using CryptoPriceAlarm.Api.Entities;
+
+namespace CryptoPriceAlarm.Api.Models.Responses;
+
+public class PatchAlarmResponse
+{
+    public long Id { get; set; }
+    public long UserId { get; set; }
+    public string Symbol { get; set; } = string.Empty;
+    public decimal TargetPrice { get; set; }
+    public AlarmType AlarmType { get; set; }
+    public List<string> NotificationChannels { get; set; } = [];
+    public DateTime CreatedAt { get; set; }
+}
