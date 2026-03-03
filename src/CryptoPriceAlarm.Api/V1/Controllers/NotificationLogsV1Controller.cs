@@ -1,8 +1,8 @@
 using Asp.Versioning;
 using CryptoPriceAlarm.Api.Data;
 using CryptoPriceAlarm.Api.Entities;
-using CryptoPriceAlarm.Api.Models.Requests;
-using CryptoPriceAlarm.Api.Models.Responses;
+using CryptoPriceAlarm.Api.V1.Models.Requests;
+using CryptoPriceAlarm.Api.V1.Models.Responses;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -22,10 +22,11 @@ public class NotificationLogsV1Controller : ControllerBase
     }
 
     [HttpGet("")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<QueryNotificationLogsResponse>))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PaginatedResponse<QueryNotificationLogsResponse>))]
     public async Task<IActionResult> QueryNotificationLogs([FromQuery] QueryNotificationLogsRequest request)
     {
         IQueryable<NotificationLog> query = _dbContext.NotificationLogs
+            .AsNoTracking()
             .Where(n => n.UserId == request.UserId);
 
         if (request.AlarmId.HasValue)
@@ -33,22 +34,34 @@ public class NotificationLogsV1Controller : ControllerBase
             query = query.Where(n => n.AlarmId == request.AlarmId.Value);
         }
 
-        List<NotificationLog> logs = await query.OrderByDescending(n => n.SentAt).ToListAsync();
+        int totalCount = await query.CountAsync();
 
-        List<QueryNotificationLogsResponse> response = logs.Select(n => new QueryNotificationLogsResponse
+        List<NotificationLog> logs = await query
+            .OrderByDescending(n => n.SentAt)
+            .Skip((request.Page - 1) * request.PageSize)
+            .Take(request.PageSize)
+            .ToListAsync();
+
+        PaginatedResponse<QueryNotificationLogsResponse> response = new PaginatedResponse<QueryNotificationLogsResponse>
         {
-            Id = n.Id,
-            AlarmId = n.AlarmId,
-            UserId = n.UserId,
-            Symbol = n.Symbol,
-            AlarmType = n.AlarmType,
-            Channel = n.Channel.ToString().ToUpperInvariant(),
-            TargetPrice = n.TargetPrice,
-            TriggeredPrice = n.TriggeredPrice,
-            TriggeredAt = n.TriggeredAt,
-            SentAt = n.SentAt,
-            IsSuccess = n.IsSuccess
-        }).ToList();
+            Items = logs.Select(n => new QueryNotificationLogsResponse
+            {
+                Id = n.Id,
+                AlarmId = n.AlarmId,
+                UserId = n.UserId,
+                Symbol = n.Symbol,
+                AlarmType = n.AlarmType,
+                Channel = n.Channel.ToString().ToUpperInvariant(),
+                TargetPrice = n.TargetPrice,
+                TriggeredPrice = n.TriggeredPrice,
+                TriggeredAt = n.TriggeredAt,
+                SentAt = n.SentAt,
+                IsSuccess = n.IsSuccess
+            }).ToList(),
+            Page = request.Page,
+            PageSize = request.PageSize,
+            TotalCount = totalCount
+        };
 
         return Ok(response);
     }

@@ -36,26 +36,28 @@ API `http://localhost:5062` adresinde calisir.
 ## Mimari
 
 ```
-PriceGenerator -> RabbitMQ [price-updates] -> AlarmChecker -> MSSQL [OutboxMessages]
-                    |                                              |
-                    v                                              v
-               PriceStore (Redis)                          OutboxPublisher -> RabbitMQ [alarm-notifications]
-           (API icin korunuyor)                                                        |
-                                                                                       v
-                                                                              NotificationConsumer
-                                                                    (Inbox deduplikasyon + Mock HTTP + MSSQL Log)
+PriceGenerator -> MassTransit [PriceUpdated] -> AlarmCheckerConsumer -> MSSQL [OutboxMessages]
+                    |                                                        |
+                    v                                                        v
+               PriceStore (Redis)                                    OutboxPublisher (Redis Lock) -> MassTransit [AlarmTriggered]
+           (API icin korunuyor)                                                                          |
+                                                                                                         v
+                                                                                                NotificationConsumer
+                                                                                      (Inbox deduplikasyon + Mock HTTP + MSSQL Log)
 ```
 
-### RabbitMQ Topolojisi
+### MassTransit Topolojisi
+
+MassTransit, RabbitMQ exchange ve queue yapilandirmasini otomatik olarak yonetir:
 
 ```
-Exchange: price-updates (fanout, durable)
-  └── Queue: price-updates-alarm-checker (durable)
-        └── Consumer: AlarmCheckerService
+Exchange: CryptoPriceAlarm.Api.Messages:PriceUpdated
+  └── Queue: alarm-checker-consumer
+        └── Consumer: AlarmCheckerConsumer
 
-Exchange: alarm-notifications (fanout, durable)
-  └── Queue: alarm-notifications-processor (durable)
-        └── Consumer: NotificationConsumerService
+Exchange: CryptoPriceAlarm.Api.Messages:AlarmTriggered
+  └── Queue: notification-consumer
+        └── Consumer: NotificationConsumer
 ```
 
 ### Docker Compose Yapisi
@@ -76,19 +78,19 @@ Exchange: alarm-notifications (fanout, durable)
 
 Tum endpoint'ler `v1` versiyonu ile calismaktadir.
 
-### Semboller
+### Fiyatlar
 
 | Method | Endpoint | Aciklama |
 |--------|----------|----------|
-| GET | `/v1/symbols` | Desteklenen sembolleri ve anlik fiyatlari listeler |
+| GET | `/v1/prices` | Desteklenen sembolleri ve anlik fiyatlari listeler |
 
 ### Alarmlar
 
 | Method | Endpoint | Aciklama |
 |--------|----------|----------|
-| GET | `/v1/alarms?userId={id}` | Kullanicinin alarmlarini listeler |
-| POST | `/v1/alarms` | Yeni alarm olusturur |
+| GET | `/v1/alarms?userId={id}` | Kullanicinin alarmlarini listeler (sayfalamali) |
 | GET | `/v1/alarms/{id}` | Tek bir alarmi getirir |
+| POST | `/v1/alarms` | Yeni alarm olusturur |
 | PATCH | `/v1/alarms/{id}` | Alarm bildirim kanallarini gunceller |
 | DELETE | `/v1/alarms/{id}` | Aktif alarmi siler |
 
@@ -96,7 +98,7 @@ Tum endpoint'ler `v1` versiyonu ile calismaktadir.
 
 | Method | Endpoint | Aciklama |
 |--------|----------|----------|
-| GET | `/v1/notification-logs?userId={id}` | Bildirim loglarini listeler |
+| GET | `/v1/notification-logs?userId={id}` | Bildirim loglarini listeler (sayfalamali) |
 
 ## Ornek Kullanim
 
@@ -114,10 +116,10 @@ curl -X POST http://localhost:8080/v1/alarms \
   }'
 ```
 
-### Aktif Alarmlari Listeleme
+### Aktif Alarmlari Listeleme (Sayfalamali)
 
 ```bash
-curl "http://localhost:8080/v1/alarms?userId=1&isTriggered=false"
+curl "http://localhost:8080/v1/alarms?userId=1&isTriggered=false&page=1&pageSize=20"
 ```
 
 ### Tetiklenmis Alarmlari Listeleme
@@ -151,7 +153,7 @@ curl -X DELETE http://localhost:8080/v1/alarms/1
 ### Anlik Fiyatlari Goruntuleme
 
 ```bash
-curl http://localhost:8080/v1/symbols
+curl http://localhost:8080/v1/prices
 ```
 
 ## Swagger UI
@@ -167,8 +169,9 @@ Uygulama calisirken tarayicinizdan Swagger UI'a erisebilirsiniz:
 - .NET 10
 - ASP.NET Core Web API
 - Entity Framework Core (SQL Server)
-- Redis (Distributed Price Cache)
-- RabbitMQ (Event-Driven Messaging)
+- Redis (Distributed Price Cache + Distributed Lock)
+- MassTransit (RabbitMQ uzerinde Event-Driven Messaging)
+- FluentValidation (Request Validation)
 - Swashbuckle (Swagger UI)
 - API Versioning
 - Docker & Docker Compose

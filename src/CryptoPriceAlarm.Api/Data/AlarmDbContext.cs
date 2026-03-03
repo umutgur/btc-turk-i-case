@@ -22,6 +22,7 @@ public class AlarmDbContext : DbContext
             entity.Property(e => e.Symbol).IsRequired().HasMaxLength(10);
             entity.Property(e => e.TargetPrice).HasPrecision(18, 8);
             entity.Property(e => e.TriggeredPrice).HasPrecision(18, 8);
+            entity.Property(e => e.RowVersion).IsRowVersion();
             entity.HasMany(e => e.NotificationLogs)
                   .WithOne(e => e.Alarm)
                   .HasForeignKey(e => e.AlarmId);
@@ -38,8 +39,6 @@ public class AlarmDbContext : DbContext
         modelBuilder.Entity<OutboxMessage>(entity =>
         {
             entity.HasKey(e => e.Id);
-            entity.Property(e => e.Exchange).IsRequired().HasMaxLength(256);
-            entity.Property(e => e.RoutingKey).IsRequired().HasMaxLength(256);
             entity.Property(e => e.MessageBody).IsRequired();
             entity.HasIndex(e => new { e.IsPublished, e.CreatedAt })
                   .HasFilter("[IsPublished] = 0");

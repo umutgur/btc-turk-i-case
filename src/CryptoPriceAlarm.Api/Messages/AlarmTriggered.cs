@@ -2,7 +2,7 @@ using CryptoPriceAlarm.Api.Entities;
 
 namespace CryptoPriceAlarm.Api.Messages;
 
-public class AlarmNotificationMessage
+public class AlarmTriggered
 {
     public Guid MessageId { get; set; }
     public long AlarmId { get; set; }

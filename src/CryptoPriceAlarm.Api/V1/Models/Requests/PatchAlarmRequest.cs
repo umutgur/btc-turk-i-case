@@ -1,6 +1,6 @@
 using CryptoPriceAlarm.Api.Entities;
 
-namespace CryptoPriceAlarm.Api.Models.Requests;
+namespace CryptoPriceAlarm.Api.V1.Models.Requests;
 
 public class PatchAlarmRequest
 {

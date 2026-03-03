@@ -1,30 +1,30 @@
 using Asp.Versioning;
 using CryptoPriceAlarm.Api.BackgroundServices;
-using CryptoPriceAlarm.Api.Models.Responses;
+using CryptoPriceAlarm.Api.V1.Models.Responses;
 using Microsoft.AspNetCore.Mvc;
 
 namespace CryptoPriceAlarm.Api.V1.Controllers;
 
 [ApiController]
 [ApiVersion("1.0")]
-[Route("v{version:apiVersion}/symbols")]
+[Route("v{version:apiVersion}/prices")]
 [ApiExplorerSettings(GroupName = "v1")]
-public class SymbolsV1Controller : ControllerBase
+public class PricesV1Controller : ControllerBase
 {
     private readonly PriceStore _priceStore;
 
-    public SymbolsV1Controller(PriceStore priceStore)
+    public PricesV1Controller(PriceStore priceStore)
     {
         _priceStore = priceStore;
     }
 
     [HttpGet("")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<QuerySymbolsResponse>))]
-    public IActionResult QuerySymbols()
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<QueryPricesResponse>))]
+    public IActionResult QueryPrices()
     {
         Dictionary<string, decimal> prices = _priceStore.GetAllPrices();
 
-        List<QuerySymbolsResponse> response = prices.Select(p => new QuerySymbolsResponse
+        List<QueryPricesResponse> response = prices.Select(p => new QueryPricesResponse
         {
             Symbol = p.Key,
             CurrentPrice = p.Value

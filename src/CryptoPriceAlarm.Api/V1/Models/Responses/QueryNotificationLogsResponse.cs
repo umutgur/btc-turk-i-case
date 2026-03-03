@@ -1,6 +1,6 @@
 using CryptoPriceAlarm.Api.Entities;
 
-namespace CryptoPriceAlarm.Api.Models.Responses;
+namespace CryptoPriceAlarm.Api.V1.Models.Responses;
 
 public class QueryNotificationLogsResponse
 {

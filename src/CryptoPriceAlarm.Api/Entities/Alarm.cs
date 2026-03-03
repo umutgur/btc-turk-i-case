@@ -12,6 +12,7 @@ public class Alarm
     public decimal? TriggeredPrice { get; set; }
     public DateTime? TriggeredAt { get; set; }
     public DateTime CreatedAt { get; set; }
+    public byte[] RowVersion { get; set; } = null!;
 
     public List<NotificationLog> NotificationLogs { get; set; } = [];
 }

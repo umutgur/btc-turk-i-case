@@ -1,8 +1,8 @@
 using CryptoPriceAlarm.Api.Entities;
 
-namespace CryptoPriceAlarm.Api.Models.Responses;
+namespace CryptoPriceAlarm.Api.V1.Models.Responses;
 
-public class CreateAlarmResponse
+public class GetAlarmResponse
 {
     public long Id { get; set; }
     public long UserId { get; set; }
@@ -10,5 +10,8 @@ public class CreateAlarmResponse
     public decimal TargetPrice { get; set; }
     public AlarmType AlarmType { get; set; }
     public List<string> NotificationChannels { get; set; } = [];
+    public bool IsTriggered { get; set; }
+    public decimal? TriggeredPrice { get; set; }
+    public DateTime? TriggeredAt { get; set; }
     public DateTime CreatedAt { get; set; }
 }

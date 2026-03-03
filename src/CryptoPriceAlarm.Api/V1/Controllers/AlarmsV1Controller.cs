@@ -1,8 +1,10 @@
 using Asp.Versioning;
 using CryptoPriceAlarm.Api.Data;
 using CryptoPriceAlarm.Api.Entities;
-using CryptoPriceAlarm.Api.Models.Requests;
-using CryptoPriceAlarm.Api.Models.Responses;
+using CryptoPriceAlarm.Api.V1.Models.Requests;
+using CryptoPriceAlarm.Api.V1.Models.Responses;
+using FluentValidation;
+using FluentValidation.Results;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,22 +16,28 @@ namespace CryptoPriceAlarm.Api.V1.Controllers;
 [ApiExplorerSettings(GroupName = "v1")]
 public class AlarmsV1Controller : ControllerBase
 {
-    private static readonly HashSet<string> SupportedSymbols = ["BTC", "ETH", "SOL"];
-
     private readonly AlarmDbContext _dbContext;
     private readonly ILogger<AlarmsV1Controller> _logger;
+    private readonly IValidator<CreateAlarmRequest> _createValidator;
+    private readonly IValidator<PatchAlarmRequest> _patchValidator;
 
-    public AlarmsV1Controller(AlarmDbContext dbContext, ILogger<AlarmsV1Controller> logger)
+    public AlarmsV1Controller(
+        AlarmDbContext dbContext,
+        ILogger<AlarmsV1Controller> logger,
+        IValidator<CreateAlarmRequest> createValidator,
+        IValidator<PatchAlarmRequest> patchValidator)
     {
         _dbContext = dbContext;
         _logger = logger;
+        _createValidator = createValidator;
+        _patchValidator = patchValidator;
     }
 
     [HttpGet("")]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(List<QueryAlarmsResponse>))]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PaginatedResponse<QueryAlarmsResponse>))]
     public async Task<IActionResult> QueryAlarms([FromQuery] QueryAlarmsRequest request)
     {
-        IQueryable<Alarm> query = _dbContext.Alarms.Where(a => a.UserId == request.UserId);
+        IQueryable<Alarm> query = _dbContext.Alarms.AsNoTracking().Where(a => a.UserId == request.UserId);
 
         if (request.IsTriggered.HasValue)
         {
@@ -41,58 +49,97 @@ public class AlarmsV1Controller : ControllerBase
             query = query.Where(a => a.Symbol == request.Symbol.ToUpperInvariant());
         }
 
-        List<Alarm> alarms = await query.OrderByDescending(a => a.CreatedAt).ToListAsync();
+        int totalCount = await query.CountAsync();
 
-        List<QueryAlarmsResponse> response = alarms.Select(a => new QueryAlarmsResponse
+        List<Alarm> alarms = await query
+            .OrderByDescending(a => a.CreatedAt)
+            .Skip((request.Page - 1) * request.PageSize)
+            .Take(request.PageSize)
+            .ToListAsync();
+
+        PaginatedResponse<QueryAlarmsResponse> response = new PaginatedResponse<QueryAlarmsResponse>
         {
-            Id = a.Id,
-            UserId = a.UserId,
-            Symbol = a.Symbol,
-            TargetPrice = a.TargetPrice,
-            AlarmType = a.AlarmType,
-            NotificationChannels = GetChannelNames(a.NotificationChannels),
-            IsTriggered = a.IsTriggered,
-            TriggeredPrice = a.TriggeredPrice,
-            TriggeredAt = a.TriggeredAt,
-            CreatedAt = a.CreatedAt
-        }).ToList();
+            Items = alarms.Select(a => new QueryAlarmsResponse
+            {
+                Id = a.Id,
+                UserId = a.UserId,
+                Symbol = a.Symbol,
+                TargetPrice = a.TargetPrice,
+                AlarmType = a.AlarmType,
+                NotificationChannels = GetChannelNames(a.NotificationChannels),
+                IsTriggered = a.IsTriggered,
+                TriggeredPrice = a.TriggeredPrice,
+                TriggeredAt = a.TriggeredAt,
+                CreatedAt = a.CreatedAt
+            }).ToList(),
+            Page = request.Page,
+            PageSize = request.PageSize,
+            TotalCount = totalCount
+        };
+
+        return Ok(response);
+    }
+
+    [HttpGet("{id}")]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAlarmResponse))]
+    public async Task<IActionResult> GetAlarm([FromRoute] long id)
+    {
+        Alarm? alarm = await _dbContext.Alarms.AsNoTracking().FirstOrDefaultAsync(a => a.Id == id);
+
+        if (alarm is null)
+        {
+            return NotFound();
+        }
+
+        GetAlarmResponse response = new GetAlarmResponse
+        {
+            Id = alarm.Id,
+            UserId = alarm.UserId,
+            Symbol = alarm.Symbol,
+            TargetPrice = alarm.TargetPrice,
+            AlarmType = alarm.AlarmType,
+            NotificationChannels = GetChannelNames(alarm.NotificationChannels),
+            IsTriggered = alarm.IsTriggered,
+            TriggeredPrice = alarm.TriggeredPrice,
+            TriggeredAt = alarm.TriggeredAt,
+            CreatedAt = alarm.CreatedAt
+        };
 
         return Ok(response);
     }
 
     [HttpPost("")]
     [ProducesResponseType(StatusCodes.Status400BadRequest, Type = typeof(ProblemDetails))]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity, Type = typeof(ProblemDetails))]
     [ProducesResponseType(StatusCodes.Status201Created, Type = typeof(CreateAlarmResponse))]
     public async Task<IActionResult> CreateAlarm([FromBody] CreateAlarmRequest request)
     {
+        ValidationResult validationResult = await _createValidator.ValidateAsync(request);
+
+        if (!validationResult.IsValid)
+        {
+            ValidationFailure firstError = validationResult.Errors[0];
+
+            if (firstError.ErrorCode == "invalid-symbol")
+            {
+                return UnprocessableEntity(new ProblemDetails
+                {
+                    Type = "invalid-symbol",
+                    Title = "Invalid Symbol",
+                    Detail = firstError.ErrorMessage
+                });
+            }
+
+            return BadRequest(new ProblemDetails
+            {
+                Type = "invalid-request",
+                Title = "Invalid Request",
+                Detail = firstError.ErrorMessage
+            });
+        }
+
         string symbol = request.Symbol.ToUpperInvariant();
-
-        if (!SupportedSymbols.Contains(symbol))
-        {
-            return UnprocessableEntity(new ProblemDetails
-            {
-                Title = "Invalid Symbol",
-                Detail = $"Symbol '{request.Symbol}' is not supported. Supported symbols: {string.Join(", ", SupportedSymbols)}"
-            });
-        }
-
-        if (request.NotificationChannels.Count == 0)
-        {
-            return BadRequest(new ProblemDetails
-            {
-                Title = "Invalid Request",
-                Detail = "At least one notification channel must be selected."
-            });
-        }
-
-        if (request.TargetPrice <= 0)
-        {
-            return BadRequest(new ProblemDetails
-            {
-                Title = "Invalid Request",
-                Detail = "Target price must be greater than zero."
-            });
-        }
 
         NotificationChannel channels = request.NotificationChannels
             .Aggregate(default(NotificationChannel), (current, channel) => current | channel);
@@ -128,41 +175,24 @@ public class AlarmsV1Controller : ControllerBase
         return Created(new Uri($"{alarm.Id}", UriKind.Relative), response);
     }
 
-    [HttpGet("{id}")]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(GetAlarmResponse))]
-    public async Task<IActionResult> GetAlarm([FromRoute] long id)
-    {
-        Alarm? alarm = await _dbContext.Alarms.FindAsync(id);
-
-        if (alarm is null)
-        {
-            return NotFound();
-        }
-
-        GetAlarmResponse response = new GetAlarmResponse
-        {
-            Id = alarm.Id,
-            UserId = alarm.UserId,
-            Symbol = alarm.Symbol,
-            TargetPrice = alarm.TargetPrice,
-            AlarmType = alarm.AlarmType,
-            NotificationChannels = GetChannelNames(alarm.NotificationChannels),
-            IsTriggered = alarm.IsTriggered,
-            TriggeredPrice = alarm.TriggeredPrice,
-            TriggeredAt = alarm.TriggeredAt,
-            CreatedAt = alarm.CreatedAt
-        };
-
-        return Ok(response);
-    }
-
     [HttpPatch("{id}")]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status400BadRequest, Type = typeof(ProblemDetails))]
     [ProducesResponseType(StatusCodes.Status200OK, Type = typeof(PatchAlarmResponse))]
     public async Task<IActionResult> PatchAlarm([FromRoute] long id, [FromBody] PatchAlarmRequest request)
     {
+        ValidationResult validationResult = await _patchValidator.ValidateAsync(request);
+
+        if (!validationResult.IsValid)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Type = "invalid-request",
+                Title = "Invalid Request",
+                Detail = validationResult.Errors[0].ErrorMessage
+            });
+        }
+
         Alarm? alarm = await _dbContext.Alarms.FindAsync(id);
 
         if (alarm is null)
@@ -174,17 +204,9 @@ public class AlarmsV1Controller : ControllerBase
         {
             return BadRequest(new ProblemDetails
             {
+                Type = "alarm-already-triggered",
                 Title = "Alarm Already Triggered",
                 Detail = "Cannot update a triggered alarm."
-            });
-        }
-
-        if (request.NotificationChannels.Count == 0)
-        {
-            return BadRequest(new ProblemDetails
-            {
-                Title = "Invalid Request",
-                Detail = "At least one notification channel must be selected."
             });
         }
 

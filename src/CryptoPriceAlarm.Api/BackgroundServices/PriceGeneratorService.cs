@@ -1,14 +1,10 @@
-using System.Text;
-using System.Text.Json;
 using CryptoPriceAlarm.Api.Messages;
-using RabbitMQ.Client;
+using MassTransit;
 
 namespace CryptoPriceAlarm.Api.BackgroundServices;
 
 public class PriceGeneratorService : BackgroundService
 {
-    private const string ExchangeName = "price-updates";
-
     private static readonly Dictionary<string, decimal> BasePrices = new()
     {
         { "BTC", 95000m },
@@ -17,29 +13,20 @@ public class PriceGeneratorService : BackgroundService
     };
 
     private readonly PriceStore _priceStore;
-    private readonly IConnection _connection;
+    private readonly IBus _bus;
     private readonly ILogger<PriceGeneratorService> _logger;
     private readonly Random _random = new();
 
-    public PriceGeneratorService(PriceStore priceStore, IConnection connection, ILogger<PriceGeneratorService> logger)
+    public PriceGeneratorService(PriceStore priceStore, IBus bus, ILogger<PriceGeneratorService> logger)
     {
         _priceStore = priceStore;
-        _connection = connection;
+        _bus = bus;
         _logger = logger;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         _logger.LogInformation("PriceGeneratorService started.");
-
-        IChannel channel = await _connection.CreateChannelAsync(cancellationToken: stoppingToken);
-        await channel.ExchangeDeclareAsync(
-            exchange: ExchangeName,
-            type: ExchangeType.Fanout,
-            durable: true,
-            autoDelete: false,
-            arguments: null,
-            cancellationToken: stoppingToken);
 
         foreach (KeyValuePair<string, decimal> basePrice in BasePrices)
         {
@@ -57,27 +44,18 @@ public class PriceGeneratorService : BackgroundService
 
                 _priceStore.UpdatePrice(basePrice.Key, newPrice);
 
-                PriceUpdateMessage message = new PriceUpdateMessage
+                await _bus.Publish(new PriceUpdated
                 {
                     Symbol = basePrice.Key,
                     Price = newPrice,
                     Timestamp = DateTime.UtcNow
-                };
-
-                byte[] body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message));
-                await channel.BasicPublishAsync(
-                    exchange: ExchangeName,
-                    routingKey: string.Empty,
-                    body: body,
-                    cancellationToken: stoppingToken);
+                }, stoppingToken);
 
                 _logger.LogDebug("Price updated and published: {Symbol} = {Price}", basePrice.Key, newPrice);
             }
 
             await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
         }
-
-        await channel.CloseAsync(cancellationToken: stoppingToken);
 
         _logger.LogInformation("PriceGeneratorService stopped.");
     }

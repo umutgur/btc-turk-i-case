@@ -1,8 +1,9 @@
 using CryptoPriceAlarm.Api.BackgroundServices;
 using CryptoPriceAlarm.Api.Data;
 using CryptoPriceAlarm.Api.Middleware;
+using FluentValidation;
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
-using RabbitMQ.Client;
 using StackExchange.Redis;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
@@ -29,17 +30,28 @@ builder.Services.AddDbContext<AlarmDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection"));
 });
 
-builder.Services.AddSingleton<IConnection>(sp =>
+builder.Services.AddValidatorsFromAssemblyContaining<Program>();
+
+builder.Services.AddMassTransit(x =>
 {
-    IConfiguration configuration = sp.GetRequiredService<IConfiguration>();
-    ConnectionFactory factory = new ConnectionFactory
+    x.AddConsumer<AlarmCheckerConsumer>();
+    x.AddConsumer<NotificationConsumer>();
+
+    x.UsingRabbitMq((context, cfg) =>
     {
-        HostName = configuration["RabbitMQ:HostName"] ?? "localhost",
-        Port = int.Parse(configuration["RabbitMQ:Port"] ?? "5672"),
-        UserName = configuration["RabbitMQ:UserName"] ?? "guest",
-        Password = configuration["RabbitMQ:Password"] ?? "guest"
-    };
-    return factory.CreateConnectionAsync().GetAwaiter().GetResult();
+        string hostName = builder.Configuration["RabbitMQ:HostName"] ?? "localhost";
+        ushort port = ushort.Parse(builder.Configuration["RabbitMQ:Port"] ?? "5672");
+        string userName = builder.Configuration["RabbitMQ:UserName"] ?? "guest";
+        string password = builder.Configuration["RabbitMQ:Password"] ?? "guest";
+
+        cfg.Host(hostName, port, "/", h =>
+        {
+            h.Username(userName);
+            h.Password(password);
+        });
+
+        cfg.ConfigureEndpoints(context);
+    });
 });
 
 builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
@@ -51,9 +63,7 @@ builder.Services.AddSingleton<IConnectionMultiplexer>(sp =>
 
 builder.Services.AddSingleton<PriceStore>();
 builder.Services.AddHostedService<PriceGeneratorService>();
-builder.Services.AddHostedService<AlarmCheckerService>();
 builder.Services.AddHostedService<OutboxPublisherService>();
-builder.Services.AddHostedService<NotificationConsumerService>();
 
 builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
