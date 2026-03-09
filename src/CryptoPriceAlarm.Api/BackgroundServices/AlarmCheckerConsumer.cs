@@ -7,6 +7,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace CryptoPriceAlarm.Api.BackgroundServices;
 
+/// <summary>
+/// PriceUpdated mesajlarını tüketen bu consumer, ilgili alarmları kontrol eder ve tetiklenmesi gereken alarmlar varsa bunları tetikler.
+/// Tetiklenen alarmlar için OutboxMessages tablosuna yeni kayıtlar ekler, böylece OutboxPublisherService bu mesajları yayınlayabilir.
+/// </summary>
 public class AlarmCheckerConsumer : IConsumer<PriceUpdated>
 {
     private readonly AlarmDbContext _dbContext;
@@ -24,6 +28,11 @@ public class AlarmCheckerConsumer : IConsumer<PriceUpdated>
 
         _logger.LogDebug("Received price update: {Symbol} = {Price}", priceUpdate.Symbol, priceUpdate.Price);
 
+        // IMPROVEMENT: Bu iyi bir sorgu değil, tüm aktif alarmlar gerekli gereksiz çekilmiş.
+        // Daha iyisi above ve below alarmlarını ayrı ayrı;
+        //  Above için: oldPrice < targetPrice <= newprice 
+        //  Below için: newPrice <= targetPrice < oldPrice
+        // şeklinde sorgulamak olurdu, böylece sadece tetiklenme ihtimali olan alarmlar çekilmiş olurdu.
         List<Alarm> activeAlarms = await _dbContext.Alarms
             .Where(a => !a.IsTriggered && a.Symbol == priceUpdate.Symbol)
             .ToListAsync();
@@ -85,6 +94,7 @@ public class AlarmCheckerConsumer : IConsumer<PriceUpdated>
 
             try
             {
+                // Ala
                 await _dbContext.SaveChangesAsync();
             }
             catch (DbUpdateConcurrencyException)

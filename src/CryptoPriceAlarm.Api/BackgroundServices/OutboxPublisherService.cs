@@ -8,6 +8,9 @@ using StackExchange.Redis;
 
 namespace CryptoPriceAlarm.Api.BackgroundServices;
 
+// Outbox pattern'ini uygulayan bu background service, veritabanındaki 
+// OutboxMessages tablosunu düzenli olarak kontrol eder ve yayınlanmamış mesajları 
+// MassTransit aracılığıyla yayınlar.
 public class OutboxPublisherService : BackgroundService
 {
     private const string LockKey = "outbox-publisher-lock";
@@ -42,6 +45,13 @@ public class OutboxPublisherService : BackgroundService
             {
                 IDatabase db = _redis.GetDatabase();
 
+                // Eğer uygulama dağıtık şekilde çalışıyorsa, birden fazla instance'ın aynı anda mesajları yayınlamasını önlemek için Redis tabanlı bir kilit mekanizması kullanıyoruz.
+                // StringSetAsync methodu, belirtilen anahtara bir değer atar ve When.NotExists parametresi ile sadece anahtar mevcut değilse başarılı olur.
+                // 
+                // ====== NOT ====== 
+                // Bu basit kilit mekanizması, uygulamanın ölçeklenebilirliğini sınırlayabilir, çünkü sadece bir instance aynı anda mesajları yayınlayabilir. 
+                // Ancak, Outbox pattern'inde genellikle bu tür bir seri işleme yeterlidir ve karmaşık dağıtık kilit mekanizmalarına ihtiyaç duyulmaz.
+                // Bunun yerine uygulamanın yatay olarak ölçeklenmesine daha uygun bir mimari olan row claim yapısı da kullanılabilirdi.
                 bool lockAcquired = await db.StringSetAsync(LockKey, _lockValue, LockTtl, When.NotExists);
 
                 if (!lockAcquired)
@@ -56,6 +66,11 @@ public class OutboxPublisherService : BackgroundService
                 }
                 finally
                 {
+                    // Kilidi serbest bırakmak için, Lua script'i kullanarak sadece bizim kilidimiz varsa silme işlemi yapıyoruz.
+                    // Bu, diğer instance'ların kilidi yanlışlıkla serbest bırakmasını önler.
+                    // LUA script'i kullanma amacımız şöyledir: 
+                    // Redis'te atomik bir şekilde "Eğer bu anahtarın değeri benim belirlediğim değere eşitse, o zaman bu anahtarı sil" 
+                    // işlemi yapmaktır.
                     const string luaScript = """
                         if redis.call('get', KEYS[1]) == ARGV[1] then
                             return redis.call('del', KEYS[1])
@@ -78,6 +93,7 @@ public class OutboxPublisherService : BackgroundService
         _logger.LogInformation("OutboxPublisherService stopped.");
     }
 
+    // Bu method, veritabanındaki OutboxMessages tablosunu kontrol eder, yayınlanmamış mesajları alır, MassTransit aracılığıyla yayınlar ve ardından mesajların durumunu günceller.
     private async Task PublishPendingMessages(CancellationToken stoppingToken)
     {
         using IServiceScope scope = _scopeFactory.CreateScope();
@@ -92,6 +108,8 @@ public class OutboxPublisherService : BackgroundService
         if (messages.Count == 0)
             return;
 
+
+        // Her bir mesaj için, mesaj gövdesini AlarmTriggered nesnesine deserialize ediyoruz ve MassTransit aracılığıyla yayınlıyoruz.
         foreach (OutboxMessage message in messages)
         {
             AlarmTriggered? alarmTriggered = JsonSerializer.Deserialize<AlarmTriggered>(message.MessageBody);
